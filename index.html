@@ -234,6 +234,14 @@
   /* While dragging, the viewport must not pan/zoom the page under the finger. */
   body.gesture #stage, body.gesture #stage canvas{touch-action:none}
   body.gesture #stage{outline:1px solid var(--edit); outline-offset:-2px}
+  /* Pick feedback. A DOM ring, not a scene object, so it can never end up in
+     a recorded frame. Colour says what the tap wrote: pivot or focus. */
+  body.picking #stage canvas{cursor:crosshair}
+  #pickFlash{position:absolute; width:22px; height:22px; margin:-11px 0 0 -11px; border:2px solid #8fd6ff;
+    border-radius:50%; pointer-events:none; opacity:0; z-index:5}
+  #pickFlash.focus{border-color:#ffd36b}
+  #pickFlash.go{animation:pickFlash 1.1s ease-out}
+  @keyframes pickFlash{0%{opacity:1; transform:scale(.4)} 30%{opacity:1; transform:scale(1)} 100%{opacity:0; transform:scale(1.6)}}
 
   #osd{
     position:fixed; left:16px; top:14px; pointer-events:none;
@@ -587,6 +595,7 @@
 <body>
 
 <div id="stage">
+  <div id="pickFlash" aria-hidden="true"></div>
   <div id="osd">
     <div><b>splats</b><span id="t-splats">—</span></div>
     <div><b>fps</b><span id="t-fps">—</span></div>
@@ -607,7 +616,7 @@
        header (assignment) and #gestureHud below (live readout). -->
   <div id="modeButtons">
     <button id="gestureToggle" aria-pressed="false" title="Adjust parameters by dragging on the viewport. Hold A to engage momentarily — release to return to whatever mode was active."><span class="lbl">Adjust</span><span class="kbd"> (A)</span></button>
-    <button id="focusToggle" aria-pressed="false" title="Tap the model to focus on what you tapped. Hold F to engage momentarily — release to return to whatever mode was active."><span class="lbl">Focus</span><span class="kbd"> (F)</span></button>
+    <button id="focusToggle" aria-pressed="false" title="While on, each tap on the model sets focus — dragging still orbits. Hold F and click for a one-off, or Alt + double-click without arming anything."><span class="lbl">Focus</span><span class="kbd"> (F)</span></button>
   </div>
   <div id="gestureHud" class="hide" aria-hidden="true" title="Tap a chip to unbind that axis"></div>
   <div id="ltMarks" aria-hidden="true"></div>
@@ -784,14 +793,16 @@
       <button type="button" data-mode="orbit" title="Camera follows a generated turntable move">Orbit</button>
     </div>
     <div class="btns" style="margin-bottom:9px">
-      <button type="button" id="pickPivotToggle" aria-pressed="false" title="Tap the model to orbit around what you tapped, instead of the object's own centre. Works in Manual, Keyframes and Orbit — mouse-drag orbiting and Orbit mode both turn around whatever the pivot currently is.">Pick pivot</button>
-      <button type="button" id="pickPivotReset" title="Put the pivot back on the object's own centre, without touching camera position or framing.">Reset pivot</button>
+      <button type="button" id="pickPivotToggle" aria-pressed="false" title="Sticky pivot pick: while on, each tap on the model sets the pivot, and dragging still orbits. Shortcut without arming anything: double-click (double-tap) the model. Works in Manual, Keyframes and Orbit.">Pick pivot</button>
+      <button type="button" id="pickPivotReset" title="Put the pivot back on the object's own centre, without touching camera position or framing. Shortcut: Shift + double-click the model.">Reset pivot</button>
     </div>
     <p style="color:var(--ink-dim); margin:0 0 9px">
       The pivot is what Orbit turns around and what a mouse-drag orbit is centred
       on — misaligned pivot is usually why the model and camera feel like they're
-      fighting each other. Picking one does not move the camera; it only changes
-      what future orbiting turns around.
+      fighting each other. <strong>Double-click (double-tap) the model</strong> to
+      set it, <strong>Shift + double-click</strong> to reset it — no need to arm
+      anything. Picking never moves the camera, only re-aims it at the picked
+      point — what changes is what future orbiting turns around.
     </p>
     <div class="row" id="camEaseRow"><label>Ease</label><output id="o-ease">—</output>
       <input type="range" id="p-ease" min="0" max="1" step="0.01" value="0.8"></div>
@@ -1116,7 +1127,7 @@
       </select>
     </div>
     <div class="btns" style="margin-bottom:9px">
-      <button type="button" id="pickToggle" aria-pressed="false" title="Tap the model to focus on what you tapped. The point stays locked in world space as you orbit, and Focus (stops) still offsets from it.">Pick focus</button>
+      <button type="button" id="pickToggle" aria-pressed="false" title="Sticky focus pick: while on, each tap on the model sets focus, and dragging still orbits. The point stays locked in world space as you orbit, and Focus (stops) still offsets from it. Shortcuts: Alt + double-click the model, or hold F and click.">Pick focus</button>
       <button type="button" id="pickClear" disabled title="Return the focus source to the pivot.">Unlock</button>
     </div>
     <div class="row" title="How much accumulated alpha counts as 'a surface'. Below 0.5 picks front haze, above it picks deeper into the cloud."><label>Pick threshold</label><output id="o-pickThresh">—</output>
@@ -1467,7 +1478,10 @@
       <tr><td>R</td><td>reframe</td></tr>
       <tr><td>H</td><td>hide / show the rail — preview the frame clean</td></tr>
       <tr><td>Hold A</td><td>Adjust — release to return to the previous mode</td></tr>
-      <tr><td>Hold F</td><td>Focus pick — release to return to the previous mode</td></tr>
+      <tr><td>Hold F</td><td>Focus pick — click to focus, drag still orbits; release to return</td></tr>
+      <tr><td>Double-click</td><td>set the orbit pivot on the model (double-tap on touch)</td></tr>
+      <tr><td>Alt + double-click</td><td>set focus on the model</td></tr>
+      <tr><td>Shift + double-click</td><td>reset the pivot to the model's centre</td></tr>
       <tr><td>Esc</td><td>end Map mode, close Length, exit any transient mode, clear a focus lock</td></tr>
       <tr><td>?</td><td>this overlay</td></tr>
     </table>
@@ -2594,7 +2608,11 @@ xctl.getHelper().visible = false;
    Go A / Go B got clobbered earlier in this file; route both through here. */
 let draggingGizmo = false;
 function syncControlsEnabled() {
-  controls.enabled = !gestureOn && !draggingGizmo && !pickOn;
+  /* Pick mode deliberately does NOT disable orbiting: a pick is a tap
+     (press + release without a drag, see the tap handler after
+     resetPivot()), so a drag still orbits while armed. Locking the camera
+     while armed made every pick an arm → tap → disarm → orbit round trip. */
+  controls.enabled = !gestureOn && !draggingGizmo;
 }
 xctl.addEventListener("dragging-changed", (e) => {
   draggingGizmo = e.value;
@@ -5686,9 +5704,9 @@ function setPickMode(on, target = pickTarget) {
   const label = pickTarget === "pivot" ? "Pick pivot" : pickTarget === "light" ? `Place light ${ltPlaceSlot}` : "Pick focus";
   if (on && mesh && !pickCache) {
     const c = buildPickCache();
-    if (c) setStatus(`${label} armed — cached ${c.n.toLocaleString()} splats in ${c.ms}ms. Tap the model.`);
+    if (c) setStatus(`${label} armed — cached ${c.n.toLocaleString()} splats in ${c.ms}ms. Tap the model; drag still orbits.`);
   } else if (on) {
-    setStatus(`${label} armed — tap the model.`);
+    setStatus(`${label} armed — tap the model; drag still orbits.`);
   }
 }
 $("pickToggle").onclick = () => setPickMode(!(pickOn && pickTarget === "focus"), "focus");
@@ -5722,10 +5740,28 @@ function resetPivot() {
 }
 $("pickPivotReset").onclick = resetPivot;
 
-renderer.domElement.addEventListener("pointerdown", (ev) => {
-  if (!pickOn || !mesh) return;
+/* Rings the picked WORLD point, projected after the pick has been applied:
+   setting the pivot re-aims the camera at it (OrbitControls.update() looks
+   at its target), so the click position is no longer where the point is. */
+function flashPickAt(world, target) {
+  const f = $("pickFlash"), el = renderer.domElement;
+  camera.updateMatrixWorld();
+  const p = world.clone().project(camera);
+  f.style.left = `${(p.x * 0.5 + 0.5) * el.clientWidth}px`;
+  f.style.top = `${(-p.y * 0.5 + 0.5) * el.clientHeight}px`;
+  f.className = target === "focus" ? "focus" : "";
+  void f.offsetWidth;                      // restart the animation on a repeat pick
+  f.classList.add("go");
+}
+/* Resolve a pick at a client-space point and write it to `target`
+   ("pivot" | "focus" | "light"). Shared by the armed single tap, the
+   double-tap shortcuts and Hold F, so all of them find the point the same
+   way. */
+function applyPickAt(clientX, clientY, target) {
+  if (!mesh) return;
+  if (!pickCache) buildPickCache();
   const r = renderer.domElement.getBoundingClientRect();
-  const depth = pickDepth(ev.clientX - r.left, ev.clientY - r.top);
+  const depth = pickDepth(clientX - r.left, clientY - r.top);
   if (depth == null) {
     /* Fail loudly. Setting focus to some fallback would land it somewhere
        arbitrary and look like the pick "worked" — a wrong answer delivered
@@ -5737,8 +5773,8 @@ renderer.domElement.addEventListener("pointerdown", (ev) => {
      ray so the stored world point sits exactly under the pointer rather than
      on the optical axis at the same depth. */
   const ndc = new THREE.Vector2(
-    ((ev.clientX - r.left) / r.width) * 2 - 1,
-    -((ev.clientY - r.top) / r.height) * 2 + 1,
+    ((clientX - r.left) / r.width) * 2 - 1,
+    -((clientY - r.top) / r.height) * 2 + 1,
   );
   const ray = new THREE.Raycaster();
   ray.setFromCamera(ndc, camera);
@@ -5746,7 +5782,7 @@ renderer.domElement.addEventListener("pointerdown", (ev) => {
   const t = depth / Math.max(ray.ray.direction.dot(fwd), 1e-4);
   const worldPt = ray.ray.origin.clone().addScaledVector(ray.ray.direction, t);
 
-  if (pickTarget === "light") {
+  if (target === "light") {
     /* Just in front of the clicked surface, toward the camera — a light
        sitting exactly ON the surface burns a hotspot into it. */
     const n = ltPlaceSlot;
@@ -5761,17 +5797,17 @@ renderer.domElement.addEventListener("pointerdown", (ev) => {
     return;
   }
 
-  if (pickTarget === "pivot") {
-    /* Camera position and rotation are left completely untouched — no
-       lookAt, no reposition. OrbitControls derives its internal spherical
-       state (radius/angles) from `camera.position - controls.target` at the
-       START of its own next update(), so the rendered frame does not jump;
-       only what future dragging/Orbit turns around changes. That is the
-       actual fix for "model and camera fighting each other": the pivot was
-       wrong, not the view. */
+  if (target === "pivot") {
+    /* Camera POSITION is left untouched — no reposition, no dolly. Its
+       aim does follow: OrbitControls.update() looks at its target, so the
+       picked point swings to frame centre, which is also the clearest
+       confirmation of what was picked. Same as FXBench. What changes is
+       what future dragging/Orbit turns around — the actual fix for "model
+       and camera fighting each other": the pivot was wrong, not the view. */
     controls.target.copy(worldPt);
     controls.update();
-    setStatus(`Pivot set at ${depth.toFixed(3)} — Orbit and mouse-drag now turn around that point.`);
+    flashPickAt(worldPt, "pivot");
+    setStatus(`Pivot set at ${depth.toFixed(3)} — view centred on it; Orbit and drag now turn around that point. Shift + double-click resets it.`);
     return;
   }
 
@@ -5780,7 +5816,47 @@ renderer.domElement.addEventListener("pointerdown", (ev) => {
   $("dofFocusSrc").value = "picked";
   $("pickClear").disabled = false;
   updateDofFocus();
-  setStatus(`Focus locked at ${depth.toFixed(3)} — stays on that point as you orbit.`);
+  flashPickAt(worldPt, "focus");
+  setStatus(`Focus locked at ${depth.toFixed(3)} — stays on that point as you orbit. Esc unlocks.`);
+}
+
+/* TAPS, not pointerdowns — the FXBench model. A pick is a press + release
+   that did not travel (a drag still orbits, armed or not) with only one
+   pointer down the whole time (so a pinch never picks). Then:
+     armed (Pick focus / Pick pivot / Place light / Hold F) — a single tap
+       picks.
+     not armed — a DOUBLE tap/click picks: plain = pivot, Alt = focus,
+       Shift = reset pivot. No arming, no disarming, nothing to get stuck in.
+   Own double-tap detection rather than `dblclick`, which touch browsers
+   do not reliably fire on a touch-action:none canvas. Adjust and Correct
+   own the viewport, so neither path runs while they are on. */
+const TAP_SLOP_PX = 6, TAP_MAX_MS = 450, DBL_MS = 350, DBL_SLOP_PX = 24;
+const tapPointers = new Map();             // pointerId -> {x, y, t}
+let tapMulti = false;                      // a second pointer joined this gesture
+let lastTap = null;                        // {x, y, t} of the previous un-armed tap
+renderer.domElement.addEventListener("pointerdown", (ev) => {
+  if (ev.pointerType === "mouse" && ev.button !== 0) return;
+  if (tapPointers.size === 0) tapMulti = false;
+  tapPointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, t: performance.now() });
+  if (tapPointers.size > 1) tapMulti = true;
+});
+renderer.domElement.addEventListener("pointercancel", (ev) => { tapPointers.delete(ev.pointerId); tapMulti = true; });
+renderer.domElement.addEventListener("pointerup", (ev) => {
+  const d = tapPointers.get(ev.pointerId);
+  tapPointers.delete(ev.pointerId);
+  if (!d || tapMulti || !mesh || gestureOn || correcting) return;
+  const now = performance.now();
+  if (now - d.t > TAP_MAX_MS) return;
+  if (Math.hypot(ev.clientX - d.x, ev.clientY - d.y) > TAP_SLOP_PX) return;   // that was a drag
+
+  if (pickOn) { lastTap = null; applyPickAt(ev.clientX, ev.clientY, pickTarget); return; }
+
+  const prev = lastTap;
+  lastTap = { x: ev.clientX, y: ev.clientY, t: now };
+  if (!prev || now - prev.t > DBL_MS || Math.hypot(ev.clientX - prev.x, ev.clientY - prev.y) > DBL_SLOP_PX) return;
+  lastTap = null;                          // a triple tap is a double tap plus a fresh first tap
+  if (ev.shiftKey) { resetPivot(); flashPickAt(controls.target, "pivot"); return; }
+  applyPickAt(ev.clientX, ev.clientY, ev.altKey ? "focus" : "pivot");
 });
 
 /* Shader uniforms — same per-frame discipline as updateDofFocus() just above,
